@@ -104,6 +104,8 @@ A collection is visible only if the server considers the user's assignment `acce
 
 **A second known, previously-real bug class, shared with desktop**: `onCollectionsChanged` (the `collectionStore` subscriber in `syncService.ts`) treats any team-tagged collection disappearing from local state as "the user deleted it" and, for an owner/admin, pushes a real server `DELETE`. Logging out clears local team-collection state — if that clear isn't wrapped in the `applyingRemote` suppression flag first, the watcher fires for real and a plain logout silently soft-deletes every team collection the logged-out user owned/administered. Fixed by routing the logout-time clear through `syncService.ts`'s `clearTeamCollectionsOnLogout()`, which sets `applyingRemote = true` first. **Never call `useCollectionStore.getState().clearTeamCollections()` directly from a logout handler.**
 
+**A third known, previously-real bug class, a variant of the second, shared with desktop**: `runAllTeamsSyncInner`'s own startup rehydrate (`useCollectionStore.persist.rehydrate()`, run on *every* non-`skipRehydrate` sync pass, not just a cold service-worker wake) is itself a remote-origin write to `collectionStore`, and was missing the same `applyingRemote` suppression every other rehydrate of that store carries. Sequence: share/create a team collection (an in-memory `setState`, with its own persist-to-disk write fired but unawaited) → a periodic sync tick (the alarm backstop, or a manual "sync now" in any open page) lands before that disk write completes → this rehydrate reads the still-stale on-disk snapshot and clobbers the in-memory collection back out of existence → `onCollectionsChanged` sees a team-tagged collection vanish and, for an owner/admin, pushes a real server-side `DELETE` — so a collection the user just created/shared comes back soft-deleted on the server with no delete action ever taken. Fixed by wrapping the four `persist.rehydrate()` calls in `applyingRemote = true/false`, same as every other remote-origin write to this store. **Never let a rehydrate of `collectionStore`/`environmentStore` run outside the `applyingRemote` guard, no matter how "read-only" it looks** — `persist.rehydrate()` is a `set()` under the hood and fires every subscriber, including `onCollectionsChanged`.
+
 ### Shared concepts / terminology
 
 See the server's SKILL.md Part 0 for the full glossary (Collection, Environment, Team/Workspace, Assignment, Shared variable, `since` cursor) — identical meanings here. This repo additionally uses:
@@ -469,7 +471,7 @@ Same server-coordinated checklist as desktop's SKILL.md Part 17 — a `mergeSync
 
 ## Part 18 — Things That Must Never Change
 
-Everything in `apitab-desktop`'s SKILL.md Part 18 applies here too (`skipRehydrate`, `clearTeamCollectionsOnLogout`, server-trusted timestamps). This repo additionally must never:
+Everything in `apitab-desktop`'s SKILL.md Part 18 applies here too (`skipRehydrate`, `clearTeamCollectionsOnLogout`, every `collectionStore`/`environmentStore` rehydrate wrapped in `applyingRemote`, server-trusted timestamps). This repo additionally must never:
 
 - **Remove the `browser.alarms` backstop poll from `background.ts`.** Without it, a user who never leaves an ApiTab tab open for more than a few minutes at a time would see sync silently stall for arbitrarily long periods between opens.
 - **Call `fetch` for a user-tested API from any context other than `background.ts`'s message handler.** Breaks CORS-free execution, the extension's core value proposition versus a plain webpage-based tool.
@@ -527,6 +529,7 @@ Everything in `apitab-desktop`'s SKILL.md Part 18 applies here too (`skipRehydra
 **Common mistakes to avoid** (real, previously-shipped bugs, shared with desktop plus one extension-specific class):
 - Omitting `skipRehydrate: true` on a post-login sync call.
 - Clearing `collectionStore`'s team collections without `clearTeamCollectionsOnLogout()`.
+- Rehydrating `collectionStore` outside the `applyingRemote` guard (e.g. `runAllTeamsSyncInner`'s own startup rehydrate) → a share/create whose persist-to-disk write is still in flight gets clobbered by a periodic sync tick's read, and the vanished collection gets really deleted server-side.
 - Testing a store/sync change in only one open tab/page and missing a §5b cross-context reconciliation gap that only shows up with two contexts open at once.
 - Adding a `fetch` call for a user-tested API from a page context instead of routing through `background.ts` — works fine in testing against permissive APIs, silently breaks against any API with a real CORS policy.
 
