@@ -5,6 +5,8 @@ interface DialogState {
   importCurlOpen: boolean;
   loginOpen: boolean;
   shareToTeamCollectionId: string | null;
+  /** Collection or folder whose scripts/variables are being edited. */
+  containerSettingsId: string | null;
   openSaveRequest: () => void;
   closeSaveRequest: () => void;
   openImportCurl: () => void;
@@ -13,6 +15,8 @@ interface DialogState {
   closeLogin: () => void;
   openShareToTeam: (collectionId: string) => void;
   closeShareToTeam: () => void;
+  openContainerSettings: (containerId: string) => void;
+  closeContainerSettings: () => void;
 }
 
 /** Ephemeral (non-persisted) coordination of app-level dialogs. */
@@ -21,6 +25,7 @@ export const useDialogStore = create<DialogState>((set) => ({
   importCurlOpen: false,
   loginOpen: false,
   shareToTeamCollectionId: null,
+  containerSettingsId: null,
   openSaveRequest: () => set({ saveRequestOpen: true }),
   closeSaveRequest: () => set({ saveRequestOpen: false }),
   openImportCurl: () => set({ importCurlOpen: true }),
@@ -29,4 +34,6 @@ export const useDialogStore = create<DialogState>((set) => ({
   closeLogin: () => set({ loginOpen: false }),
   openShareToTeam: (collectionId) => set({ shareToTeamCollectionId: collectionId }),
   closeShareToTeam: () => set({ shareToTeamCollectionId: null }),
+  openContainerSettings: (containerId) => set({ containerSettingsId: containerId }),
+  closeContainerSettings: () => set({ containerSettingsId: null }),
 }));

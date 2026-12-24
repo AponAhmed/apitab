@@ -3,6 +3,7 @@ import { applyPathVariables, splitUrl, urlWithParams } from '@/utils/query';
 import { stripJsonComments } from '@/utils/json';
 import { useFileStore, binaryFileKey } from '@/stores/fileStore';
 import { arrayBufferToBase64 } from '@/utils/binary';
+import { applyRequestOps } from '@/utils/requestOps';
 import { useEnvironmentStore } from '@/stores/environmentStore';
 import { sendExecuteRequest, type WireRequest } from './messaging';
 import type {
@@ -10,8 +11,13 @@ import type {
   KeyValue,
   PreparedField,
   PreparedHeader,
+  HttpMethod,
   PreparedRequest,
+  RequestOp,
   RequestResult,
+  ScriptRequest,
+  SendRequestResult,
+  VariableUpdates,
 } from '@/types';
 import { METHODS_WITH_BODY } from '@/types';
 
@@ -48,13 +54,19 @@ function hasHeader(headers: PreparedHeader[], name: string): boolean {
  */
 export function applyEnvUpdates(
   vars: VariableMap,
-  updates: Record<string, string | null>,
+  updates: VariableUpdates,
   activeEnvId: string | null,
 ): VariableMap {
   const next = { ...vars };
   for (const [key, value] of Object.entries(updates)) {
     if (value === null) {
       delete next[key];
+      const row = useEnvironmentStore
+        .getState()
+        .environments.find((e) => e.id === activeEnvId)
+        ?.variables.find((v) => v.key.trim() === key);
+      // A shared row stays: removing it would delete it for every teammate.
+      if (activeEnvId && row && !row.shared) useEnvironmentStore.getState().removeVariable(activeEnvId, row.id);
     } else {
       next[key] = value;
       if (activeEnvId) useEnvironmentStore.getState().upsertVariable(activeEnvId, key, value);
@@ -156,6 +168,17 @@ export function prepareRequest(request: ApiRequest, vars: VariableMap = {}): Pre
   };
 }
 
+/** Prepares a request and applies the changes pre-request scripts made to it. */
+export function prepareWithOps(request: ApiRequest, vars: VariableMap, ops: RequestOp[]): PreparedRequest {
+  if (!ops.length) return prepareRequest(request, vars);
+  const resolve = (value: string) => resolveString(value, vars);
+  // The method decides whether a body is prepared at all, so it has to be known first.
+  const method = [...ops].reverse().find((o) => o.op === 'method');
+  const base = method ? { ...request, method: resolve(method.value).toUpperCase() as HttpMethod } : request;
+  const { binaryFileName, ...prepared } = prepareRequest(base, vars);
+  return { ...(applyRequestOps(prepared, ops, resolve) as PreparedRequest), binaryFileName };
+}
+
 /** Reads a file chosen for a form-data row / binary body into wire-transferable bytes. */
 async function readFileForWire(
   file: File,
@@ -168,8 +191,9 @@ export async function executeRequest(
   request: ApiRequest,
   vars: VariableMap,
   timeoutMs: number,
+  ops: RequestOp[] = [],
 ): Promise<{ prepared: PreparedRequest; result: RequestResult }> {
-  const prepared = prepareRequest(request, vars);
+  const prepared = prepareWithOps(request, vars, ops);
   const files = useFileStore.getState().files;
 
   let formData: WireRequest['formData'];
@@ -200,4 +224,18 @@ export async function executeRequest(
   };
   const result = await sendExecuteRequest(wire);
   return { prepared, result };
+}
+
+/** Performs a request a script made with `sendRequest(...)`. */
+export async function executeScriptRequest(request: ScriptRequest, timeoutMs: number): Promise<SendRequestResult> {
+  const result = await sendExecuteRequest({
+    method: request.method,
+    url: request.url,
+    headers: request.headers.map((h) => [h.key, h.value]),
+    bodyType: request.bodyType,
+    body: request.body,
+    formData: request.formData?.map((f) => ({ key: f.key, value: f.value })),
+    timeoutMs,
+  });
+  return result.ok ? { ok: true, response: result.response } : { ok: false, message: result.error.message };
 }
