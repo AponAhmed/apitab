@@ -39,8 +39,12 @@
     "@types/react-dom": "^19.2.3",
     "@vitejs/plugin-react": "^5.2.0",
     "@wxt-dev/module-react": "^1.2.2",
+    "buffer": "^6.0.3",
+    "cheerio": "^1.2.0",
+    "querystring-es3": "^0.2.1",
     "tailwindcss": "^4.3.1",
     "typescript": "^6.0.3",
+    "url": "^0.11.4",
     "vite": "^7.3.6",
     "wxt": "^0.20.27"
   }
